@@ -18,6 +18,10 @@ Main Module, but not the older Relay. This project fills that gap.
 The wall panel and the Appartme app keep working, and Home Assistant follows their changes within a few
 seconds.
 
+![The Appartme Relay device page in Home Assistant: switches for comfort mode, lights, sockets and water, comfort and eco temperature settings, heating demand and room temperature sensors, and recent activity](docs/images/home-assistant-device.png)
+
+*The device page in Home Assistant. Your entity names may differ slightly.*
+
 > **Unofficial project.** Not made, approved or supported by Appartme. You use it at your own risk.
 
 **Contents:** [Is this for me?](#is-this-for-me) · [What you need](#what-you-need) ·

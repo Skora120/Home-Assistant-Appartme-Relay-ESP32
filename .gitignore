@@ -1,0 +1,10 @@
+# Built programs and firmware
+tools/windows/bin/
+*.bin
+.esphome/
+
+# Private data: never publish these
+secrets.yaml
+*.log
+*dump*.txt
+watch-*.txt

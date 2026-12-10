@@ -1,0 +1,22 @@
+# =====================================================================================
+#  Relay finder: shows the Bluetooth address of every Appartme Relay nearby.
+#
+#  You only need this if your phone can't show you the address (README, step 2, way C).
+#
+#  Paste it BELOW the configuration that ESPHome Device Builder created for you, install it,
+#  and open the device's Logs. You will see lines like:
+#
+#     [I][find-relay]: RELAY FOUND: 60:15:92:XX:XX:XX   signal -58 dBm
+#
+#  Afterwards, replace this part with appartme-relay.yaml.
+#  This only listens. It never connects to a Relay or switches anything.
+# =====================================================================================
+
+esp32_ble_tracker:
+  on_ble_advertise:
+    - then:
+        - lambda: |-
+            if (x.get_name() == "Relay") {
+              char address[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
+              ESP_LOGI("find-relay", "RELAY FOUND: %s   signal %d dBm", x.address_str_to(address), x.get_rssi());
+            }

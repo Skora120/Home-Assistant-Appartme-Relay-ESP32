@@ -1,0 +1,236 @@
+# =====================================================================================
+#  Appartme Relay -> Home Assistant
+#
+#  Paste ALL of this BELOW the configuration that ESPHome Device Builder created for you.
+#  Do not delete the part it created: it holds your board, Wi-Fi and encryption key.
+#
+#  CHANGE ONE THING: relay_mac, a few lines below.
+#  The full guide is in README.md.
+# =====================================================================================
+
+substitutions:
+  # Your Relay's Bluetooth address, for example "60:15:92:XX:XX:XX" (README, step 2).
+  relay_mac: "PUT-YOUR-RELAY-ADDRESS-HERE"
+
+  # Appartme's standard pairing code for every Relay. Normally you don't change this.
+  relay_pin: "705227"
+
+# ----------------------- You don't need to change anything below -----------------------
+
+  relay_service: "02030000-6620-443c-b587-185f80947450"
+  relay_status_uuid: "02030100-6620-443c-b587-185f80947450"
+  relay_command_uuid: "02030300-6620-443c-b587-185f80947450"
+
+esp32_ble:
+  io_capability: keyboard_only   # lets the ESP32 answer with the pairing code
+  auth_req_mode: bond_mitm       # pair with the code and remember the pairing
+
+esp32_ble_tracker:
+
+ble_client:
+  - id: relay
+    mac_address: ${relay_mac}
+    on_connect:
+      # The Relay answers only over an authenticated link, so ask for one right away.
+      - lambda: |-
+          esp_ble_set_encryption(id(relay).get_remote_bda(), ESP_BLE_SEC_ENCRYPT_MITM);
+    on_passkey_request:
+      - ble_client.passkey_reply:
+          id: relay
+          passkey: ${relay_pin}
+    on_disconnect:
+      - binary_sensor.template.publish:
+          id: relay_connected
+          state: false
+
+binary_sensor:
+  # When this is off, the other values are the last known ones and commands are not sent.
+  - platform: template
+    id: relay_connected
+    name: "Relay connected"
+    device_class: connectivity
+
+  - platform: template
+    id: heating_demand
+    name: "Heating demand"
+    device_class: heat
+
+sensor:
+  # Reads the status every 2 seconds, so the wall panel and the Appartme app show up too.
+  # Status layout: see docs/PROTOCOL.md
+  - platform: ble_client
+    ble_client_id: relay
+    type: characteristic
+    id: relay_status
+    name: "Room temperature"
+    service_uuid: ${relay_service}
+    characteristic_uuid: ${relay_status_uuid}
+    update_interval: 2s
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    lambda: |-
+      if (x.size() != 12) {
+        ESP_LOGW("appartme", "Unexpected status length: %u", (unsigned) x.size());
+        return NAN;
+      }
+      const float comfort = ((x[3] << 8) | x[4]) / 10.0f;
+      const float eco = ((x[5] << 8) | x[6]) / 10.0f;
+      // After a (re)connect publish everything, afterwards only what changed.
+      const bool all = !id(relay_connected).has_state() || !id(relay_connected).state;
+      if (all) id(relay_connected).publish_state(true);
+      if (all || id(comfort_mode).state != (x[0] == 0)) id(comfort_mode).publish_state(x[0] == 0);
+      if (all || id(comfort_temperature).state != comfort) id(comfort_temperature).publish_state(comfort);
+      if (all || id(eco_temperature).state != eco) id(eco_temperature).publish_state(eco);
+      if (all || id(lights).state != (x[7] == 1)) id(lights).publish_state(x[7] == 1);
+      if (all || id(sockets).state != (x[8] == 1)) id(sockets).publish_state(x[8] == 1);
+      if (all || id(water).state != (x[9] == 1)) id(water).publish_state(x[9] == 1);
+      if (all || id(heating_demand).state != (x[10] == 1)) id(heating_demand).publish_state(x[10] == 1);
+      return (int16_t) ((x[1] << 8) | x[2]) / 10.0f;
+    filters:
+      - throttle_average: 60s
+
+# Every switch and number below shows the Relay's real state, not the requested one,
+# and never sends anything when the ESP32 restarts.
+switch:
+  - platform: template
+    id: lights
+    name: "Lights"
+    icon: mdi:lightbulb-group
+    optimistic: false
+    restore_mode: DISABLED
+    turn_on_action:
+      - ble_client.ble_write:
+          id: relay
+          service_uuid: ${relay_service}
+          characteristic_uuid: ${relay_command_uuid}
+          value: [0x04, 0x01]
+      - component.update: relay_status
+    turn_off_action:
+      - ble_client.ble_write:
+          id: relay
+          service_uuid: ${relay_service}
+          characteristic_uuid: ${relay_command_uuid}
+          value: [0x04, 0x00]
+      - component.update: relay_status
+
+  # The ESP32 must NOT be powered from a socket on this circuit.
+  - platform: template
+    id: sockets
+    name: "Sockets"
+    icon: mdi:power-socket-eu
+    optimistic: false
+    restore_mode: DISABLED
+    turn_on_action:
+      - ble_client.ble_write:
+          id: relay
+          service_uuid: ${relay_service}
+          characteristic_uuid: ${relay_command_uuid}
+          value: [0x05, 0x01]
+      - component.update: relay_status
+    turn_off_action:
+      - ble_client.ble_write:
+          id: relay
+          service_uuid: ${relay_service}
+          characteristic_uuid: ${relay_command_uuid}
+          value: [0x05, 0x00]
+      - component.update: relay_status
+
+  # On = open, off = closed. This is what the Relay was TOLD, not proof that the water stopped.
+  # Some Appartme versions can't control water at all. Check your taps before relying on it.
+  - platform: template
+    id: water
+    name: "Water"
+    icon: mdi:water-pump
+    optimistic: false
+    restore_mode: DISABLED
+    turn_on_action:
+      - ble_client.ble_write:
+          id: relay
+          service_uuid: ${relay_service}
+          characteristic_uuid: ${relay_command_uuid}
+          value: [0x06, 0x01]
+      - component.update: relay_status
+    turn_off_action:
+      - ble_client.ble_write:
+          id: relay
+          service_uuid: ${relay_service}
+          characteristic_uuid: ${relay_command_uuid}
+          value: [0x06, 0x00]
+      - component.update: relay_status
+
+  # Same as in the Appartme app: on = Comfort temperature, off = Eco temperature.
+  - platform: template
+    id: comfort_mode
+    name: "Comfort mode"
+    icon: mdi:sofa
+    optimistic: false
+    restore_mode: DISABLED
+    turn_on_action:
+      - ble_client.ble_write:
+          id: relay
+          service_uuid: ${relay_service}
+          characteristic_uuid: ${relay_command_uuid}
+          value: [0x01, 0x00]
+      - component.update: relay_status
+    turn_off_action:
+      - ble_client.ble_write:
+          id: relay
+          service_uuid: ${relay_service}
+          characteristic_uuid: ${relay_command_uuid}
+          value: [0x01, 0x01]
+      - component.update: relay_status
+
+  # Turn this off if the phone app can't connect while the ESP32 holds the connection.
+  - platform: ble_client
+    ble_client_id: relay
+    name: "Bluetooth link"
+    entity_category: config
+    restore_mode: ALWAYS_ON
+
+number:
+  # Limited to 16-26 °C, the range seen working from the Appartme app.
+  - platform: template
+    id: comfort_temperature
+    name: "Comfort temperature"
+    icon: mdi:thermometer-high
+    unit_of_measurement: "°C"
+    device_class: temperature
+    mode: box
+    min_value: 16
+    max_value: 26
+    step: 0.5
+    lambda: return {};           # stay unknown until the Relay has been read
+    update_interval: never
+    set_action:
+      - ble_client.ble_write:
+          id: relay
+          service_uuid: ${relay_service}
+          characteristic_uuid: ${relay_command_uuid}
+          value: !lambda |-
+            const uint16_t t = (uint16_t) lroundf(x * 10.0f);
+            return std::vector<uint8_t>{0x02, (uint8_t) (t >> 8), (uint8_t) (t & 0xFF)};
+      - component.update: relay_status
+
+  - platform: template
+    id: eco_temperature
+    name: "Eco temperature"
+    icon: mdi:thermometer-low
+    unit_of_measurement: "°C"
+    device_class: temperature
+    mode: box
+    min_value: 16
+    max_value: 26
+    step: 0.5
+    lambda: return {};           # stay unknown until the Relay has been read
+    update_interval: never
+    set_action:
+      - ble_client.ble_write:
+          id: relay
+          service_uuid: ${relay_service}
+          characteristic_uuid: ${relay_command_uuid}
+          value: !lambda |-
+            const uint16_t t = (uint16_t) lroundf(x * 10.0f);
+            return std::vector<uint8_t>{0x03, (uint8_t) (t >> 8), (uint8_t) (t & 0xFF)};
+      - component.update: relay_status
